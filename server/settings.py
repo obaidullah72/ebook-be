@@ -76,7 +76,7 @@ INSTALLED_APPS = [
 
     # Local apps
     'accounts',
-    'store',
+    'book',
     'orders',
     'downloads',
 ]
@@ -187,10 +187,12 @@ REST_FRAMEWORK = {
         'rest_framework.permissions.IsAuthenticatedOrReadOnly',
     ),
     'EXCEPTION_HANDLER': 'utils.exceptions.custom_exception_handler',
+    'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
+    'PAGE_SIZE': 10,
 }
 
 SIMPLE_JWT = {
-    'ACCESS_TOKEN_LIFETIME': timedelta(hours=1),  # 1 hour
+    'ACCESS_TOKEN_LIFETIME': timedelta(hours=24),  # 1 hour
     'REFRESH_TOKEN_LIFETIME': timedelta(days=7),  # 7 days
     'ROTATE_REFRESH_TOKENS': True,  # Issue new refresh token on refresh
     'BLACKLIST_AFTER_ROTATION': True,  # Blacklist old refresh tokens

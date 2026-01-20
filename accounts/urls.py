@@ -11,11 +11,11 @@ from .views import (
 
 
 urlpatterns = [
-    path("", UserListView.as_view(), name="user-list"),
-    path("register/", RegisterView.as_view(), name="auth-register"),
-    path("login/", CustomTokenObtainPairView.as_view(), name="auth-login"),
-    path("refresh/", CustomTokenRefreshView.as_view(), name="auth-refresh"),
-    path("verify/", TokenVerifyView.as_view(), name="auth-verify"),
-    path("profile/", MeView.as_view(), name="auth-me"),
+    path("users/", UserListView.as_view(), name="user-list"),
+    path("users/register/", RegisterView.as_view(), name="auth-register"),
+    path("users/login/", CustomTokenObtainPairView.as_view(), name="auth-login"),
+    path("users/refresh/", CustomTokenRefreshView.as_view(), name="auth-refresh"),
+    path("users/verify/", TokenVerifyView.as_view(), name="auth-verify"),
+    path("users/profile/", MeView.as_view(), name="auth-me"),
 ]
 

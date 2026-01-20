@@ -1,0 +1,228 @@
+from django.db.models import Q
+from rest_framework import generics, permissions
+
+from utils.responses import success_response
+from .models import Category, Book
+from .permissions import IsAdminUserRole
+from .serializers import (
+    CategorySerializer,
+    BookListSerializer,
+    BookDetailSerializer,
+    BookAdminSerializer,
+)
+
+
+class CategoryListView(generics.ListAPIView):
+    """
+    GET /api/categories/
+    """
+
+    permission_classes = (permissions.AllowAny,)
+    serializer_class = CategorySerializer
+
+    def get_queryset(self):
+        return Category.objects.filter(is_active=True).order_by("name")
+
+    def list(self, request, *args, **kwargs):
+        queryset = self.get_queryset()
+        serializer = self.get_serializer(queryset, many=True, context={"request": request})
+        return success_response(data=serializer.data, message="Categories retrieved successfully")
+
+
+class BookListView(generics.ListAPIView):
+    """
+    GET /api/books/
+      - filters: ?category=<id|slug> & ?search=<text> & ?min_price= & ?max_price=
+    """
+
+    permission_classes = (permissions.AllowAny,)
+    serializer_class = BookListSerializer
+
+    def get_queryset(self):
+        qs = Book.objects.select_related("category").filter(status=Book.Status.PUBLISHED)
+
+        category = self.request.query_params.get("category")
+        if category:
+            if str(category).isdigit():
+                qs = qs.filter(category_id=int(category))
+            else:
+                qs = qs.filter(category__slug=category)
+
+        search = self.request.query_params.get("search")
+        if search:
+            qs = qs.filter(
+                Q(title__icontains=search)
+                | Q(author__icontains=search)
+                | Q(description__icontains=search)
+            )
+
+        min_price = self.request.query_params.get("min_price")
+        if min_price is not None and str(min_price).strip() != "":
+            try:
+                qs = qs.filter(price__gte=min_price)
+            except Exception:
+                pass
+
+        max_price = self.request.query_params.get("max_price")
+        if max_price is not None and str(max_price).strip() != "":
+            try:
+                qs = qs.filter(price__lte=max_price)
+            except Exception:
+                pass
+
+        return qs.order_by("-created_at")
+
+    def list(self, request, *args, **kwargs):
+        queryset = self.get_queryset()
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = self.get_serializer(page, many=True, context={"request": request})
+            paginated = self.get_paginated_response(serializer.data)
+            return success_response(
+                data={
+                    "count": paginated.data["count"],
+                    "next": paginated.data["next"],
+                    "previous": paginated.data["previous"],
+                    "results": paginated.data["results"],
+                },
+                message="Books retrieved successfully",
+            )
+        serializer = self.get_serializer(queryset, many=True, context={"request": request})
+        return success_response(
+            data={
+                "count": queryset.count(),
+                "next": None,
+                "previous": None,
+                "results": serializer.data,
+            },
+            message="Books retrieved successfully",
+        )
+
+
+class BookDetailView(generics.RetrieveAPIView):
+    """
+    GET /api/books/<id>/
+    """
+
+    permission_classes = (permissions.AllowAny,)
+    serializer_class = BookDetailSerializer
+    queryset = Book.objects.select_related("category").filter(status=Book.Status.PUBLISHED)
+
+    def retrieve(self, request, *args, **kwargs):
+        instance = self.get_object()
+        serializer = self.get_serializer(instance, context={"request": request})
+        return success_response(data=serializer.data, message="Book retrieved successfully")
+
+
+class CategoryAdminListCreateView(generics.ListCreateAPIView):
+    """
+    Admin CRUD endpoint for categories.
+
+    GET  /api/admin/categories/   -> list all categories (active + inactive)
+    POST /api/admin/categories/   -> create category
+    """
+
+    permission_classes = (IsAdminUserRole,)
+    serializer_class = CategorySerializer
+    queryset = Category.objects.all().order_by("name")
+
+    def list(self, request, *args, **kwargs):
+        queryset = self.get_queryset()
+        serializer = self.get_serializer(queryset, many=True, context={"request": request})
+        return success_response(data=serializer.data, message="Categories retrieved successfully")
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        self.perform_create(serializer)
+        return success_response(data=serializer.data, message="Category created successfully")
+
+
+class CategoryAdminDetailView(generics.RetrieveUpdateDestroyAPIView):
+    """
+    Admin retrieve/update/delete endpoint for a single category.
+
+    GET    /api/admin/categories/<id>/
+    PUT    /api/admin/categories/<id>/
+    PATCH  /api/admin/categories/<id>/
+    DELETE /api/admin/categories/<id>/
+    """
+
+    permission_classes = (IsAdminUserRole,)
+    serializer_class = CategorySerializer
+    queryset = Category.objects.all()
+
+    def retrieve(self, request, *args, **kwargs):
+        instance = self.get_object()
+        serializer = self.get_serializer(instance, context={"request": request})
+        return success_response(data=serializer.data, message="Category retrieved successfully")
+
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop("partial", False)
+        instance = self.get_object()
+        serializer = self.get_serializer(instance, data=request.data, partial=partial, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        self.perform_update(serializer)
+        return success_response(data=serializer.data, message="Category updated successfully")
+
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        self.perform_destroy(instance)
+        return success_response(data=None, message="Category deleted successfully")
+
+
+class BookAdminListCreateView(generics.ListCreateAPIView):
+    """
+    Admin CRUD endpoint for books.
+
+    GET  /api/admin/books/   -> list all books (any status)
+    POST /api/admin/books/   -> create book
+    """
+
+    permission_classes = (IsAdminUserRole,)
+    serializer_class = BookAdminSerializer
+    queryset = Book.objects.select_related("category").all().order_by("-created_at")
+
+    def list(self, request, *args, **kwargs):
+        queryset = self.get_queryset()
+        serializer = self.get_serializer(queryset, many=True, context={"request": request})
+        return success_response(data=serializer.data, message="Books retrieved successfully")
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        self.perform_create(serializer)
+        return success_response(data=serializer.data, message="Book created successfully")
+
+
+class BookAdminDetailView(generics.RetrieveUpdateDestroyAPIView):
+    """
+    Admin retrieve/update/delete endpoint for a single book.
+
+    GET    /api/admin/books/<id>/
+    PUT    /api/admin/books/<id>/
+    PATCH  /api/admin/books/<id>/
+    DELETE /api/admin/books/<id>/
+    """
+
+    permission_classes = (IsAdminUserRole,)
+    serializer_class = BookAdminSerializer
+    queryset = Book.objects.select_related("category").all()
+
+    def retrieve(self, request, *args, **kwargs):
+        instance = self.get_object()
+        serializer = self.get_serializer(instance, context={"request": request})
+        return success_response(data=serializer.data, message="Book retrieved successfully")
+
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop("partial", False)
+        instance = self.get_object()
+        serializer = self.get_serializer(instance, data=request.data, partial=partial, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        self.perform_update(serializer)
+        return success_response(data=serializer.data, message="Book updated successfully")
+
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        self.perform_destroy(instance)
+        return success_response(data=None, message="Book deleted successfully")

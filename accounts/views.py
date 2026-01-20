@@ -143,8 +143,29 @@ class UserListView(generics.ListAPIView):
 
     def list(self, request, *args, **kwargs):
         queryset = self.get_queryset()
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = self.get_serializer(page, many=True, context={'request': request})
+            paginated_response = self.get_paginated_response(serializer.data)
+            # Wrap paginated response in our standard format
+            return success_response(
+                data={
+                    'count': paginated_response.data['count'],
+                    'next': paginated_response.data['next'],
+                    'previous': paginated_response.data['previous'],
+                    'results': paginated_response.data['results'],
+                },
+                message="Users retrieved successfully"
+            )
+        # If pagination is not enabled, return all results
         serializer = self.get_serializer(queryset, many=True, context={'request': request})
         return success_response(
-            data=serializer.data, message="Users retrieved successfully"
+            data={
+                'count': queryset.count(),
+                'next': None,
+                'previous': None,
+                'results': serializer.data
+            },
+            message="Users retrieved successfully"
         )
 
