@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from .models import Category, Book
+from .models import Category, Book, Review, Testimonial
 
 
 class CategorySerializer(serializers.ModelSerializer):
@@ -12,6 +12,8 @@ class CategorySerializer(serializers.ModelSerializer):
 class BookListSerializer(serializers.ModelSerializer):
     category = CategorySerializer(read_only=True)
     cover_image_url = serializers.SerializerMethodField()
+    average_rating = serializers.ReadOnlyField()
+    total_reviews = serializers.ReadOnlyField()
 
     class Meta:
         model = Book
@@ -24,6 +26,8 @@ class BookListSerializer(serializers.ModelSerializer):
             "status",
             "category",
             "cover_image_url",
+            "average_rating",
+            "total_reviews",
             "created_at",
         ]
 
@@ -35,11 +39,48 @@ class BookListSerializer(serializers.ModelSerializer):
         return request.build_absolute_uri(url) if request else url
 
 
+class ReviewSerializer(serializers.ModelSerializer):
+    user_name = serializers.CharField(source='user.username', read_only=True)
+    user_email = serializers.CharField(source='user.email', read_only=True)
+    
+    class Meta:
+        model = Review
+        fields = ['id', 'user', 'user_name', 'user_email', 'rating', 'comment', 'created_at', 'updated_at']
+        read_only_fields = ['user', 'created_at', 'updated_at']
+
+
+class AdminReviewSerializer(serializers.ModelSerializer):
+    """Serializer for admin-facing review listing with book and user details."""
+
+    user_name = serializers.CharField(source='user.username', read_only=True)
+    user_email = serializers.CharField(source='user.email', read_only=True)
+    book_title = serializers.CharField(source='book.title', read_only=True)
+    book_id = serializers.IntegerField(source='book.id', read_only=True)
+
+    class Meta:
+        model = Review
+        fields = [
+            'id',
+            'book_id',
+            'book_title',
+            'user_name',
+            'user_email',
+            'rating',
+            'comment',
+            'is_approved',
+            'created_at',
+        ]
+        read_only_fields = ['created_at']
+
+
 class BookDetailSerializer(serializers.ModelSerializer):
     category = CategorySerializer(read_only=True)
     cover_image_url = serializers.SerializerMethodField()
     ebook_file_url = serializers.SerializerMethodField()
     preview_file_url = serializers.SerializerMethodField()
+    average_rating = serializers.ReadOnlyField()
+    total_reviews = serializers.ReadOnlyField()
+    reviews = serializers.SerializerMethodField()
 
     class Meta:
         model = Book
@@ -55,9 +96,17 @@ class BookDetailSerializer(serializers.ModelSerializer):
             "cover_image_url",
             "ebook_file_url",
             "preview_file_url",
+            "average_rating",
+            "total_reviews",
+            "reviews",
             "created_at",
             "updated_at",
         ]
+    
+    def get_reviews(self, obj):
+        """Get approved reviews for the book"""
+        approved_reviews = obj.reviews.filter(is_approved=True).select_related('user')[:10]
+        return ReviewSerializer(approved_reviews, many=True, context=self.context).data
 
     def _abs(self, request, url):
         return request.build_absolute_uri(url) if request else url
@@ -108,4 +157,13 @@ class BookAdminSerializer(serializers.ModelSerializer):
         # Remove the category_detail field we added
         representation.pop('category_detail', None)
         return representation
+
+
+class TestimonialSerializer(serializers.ModelSerializer):
+    user_name = serializers.CharField(source='user.username', read_only=True, allow_null=True)
+    
+    class Meta:
+        model = Testimonial
+        fields = ['id', 'user', 'user_name', 'name', 'email', 'content', 'rating', 'is_featured', 'created_at']
+        read_only_fields = ['created_at']
 

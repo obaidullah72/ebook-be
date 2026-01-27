@@ -184,3 +184,45 @@ class MyOrdersView(generics.ListAPIView):
             data=serializer.data,
             message="Orders retrieved successfully"
         )
+
+
+class MyDownloadsView(APIView):
+    """
+    GET /api/orders/downloads/my/   -> get books from paid orders (downloadable books)
+    """
+    permission_classes = (permissions.IsAuthenticated,)
+
+    def get(self, request):
+        # Get all paid orders for the user
+        paid_orders = Order.objects.filter(
+            user=request.user,
+            status=Order.Status.PAID
+        ).prefetch_related('books')
+        
+        # Collect unique books from all paid orders
+        books_dict = {}
+        for order in paid_orders:
+            for book in order.books.all():
+                if book.id not in books_dict:
+                    # Get cover image URL
+                    cover_image_url = None
+                    if book.cover_image:
+                        request_obj = request
+                        cover_image_url = request_obj.build_absolute_uri(book.cover_image.url)
+                    
+                    books_dict[book.id] = {
+                        'id': book.id,
+                        'title': book.title,
+                        'author': book.author,
+                        'cover_image_url': cover_image_url,
+                        'price': str(book.price),
+                        'description': book.description,
+                        'order_date': order.created_at.isoformat(),
+                        'order_id': order.id
+                    }
+        
+        downloads = list(books_dict.values())
+        return success_response(
+            data=downloads,
+            message="Downloads retrieved successfully"
+        )

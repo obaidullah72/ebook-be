@@ -1,5 +1,7 @@
 from django.db import models
 from django.utils.text import slugify
+from django.conf import settings
+from django.core.validators import MinValueValidator, MaxValueValidator
 
 
 class Category(models.Model):
@@ -55,3 +57,61 @@ class Book(models.Model):
 
     def __str__(self) -> str:
         return self.title
+    
+    @property
+    def average_rating(self):
+        """Calculate average rating for the book"""
+        ratings = self.reviews.filter(is_approved=True).values_list('rating', flat=True)
+        if ratings:
+            return round(sum(ratings) / len(ratings), 1)
+        return 0.0
+    
+    @property
+    def total_reviews(self):
+        """Get total number of approved reviews"""
+        return self.reviews.filter(is_approved=True).count()
+
+
+class Review(models.Model):
+    """Book reviews and ratings"""
+    book = models.ForeignKey(Book, on_delete=models.CASCADE, related_name='reviews')
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='reviews')
+    rating = models.IntegerField(
+        validators=[MinValueValidator(1), MaxValueValidator(5)],
+        help_text="Rating from 1 to 5 stars"
+    )
+    comment = models.TextField(blank=True)
+    is_approved = models.BooleanField(default=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        ordering = ['-created_at']
+        unique_together = ['book', 'user']  # One review per user per book
+    
+    def __str__(self):
+        return f"{self.user.username} - {self.book.title} - {self.rating} stars"
+
+
+class Testimonial(models.Model):
+    """Customer testimonials"""
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='testimonials', null=True, blank=True)
+    name = models.CharField(max_length=255, help_text="Name if user is not logged in")
+    email = models.EmailField(blank=True)
+    content = models.TextField()
+    rating = models.IntegerField(
+        validators=[MinValueValidator(1), MaxValueValidator(5)],
+        default=5
+    )
+    is_featured = models.BooleanField(default=False)
+    is_approved = models.BooleanField(default=True)
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        ordering = ['-is_featured', '-created_at']
+    
+    def __str__(self):
+        return f"{self.name or self.user.username if self.user else 'Anonymous'} - {self.rating} stars"

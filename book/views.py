@@ -1,10 +1,10 @@
-from django.db.models import Q
+from django.db.models import Q, Avg
 from django.http import FileResponse, Http404
 from rest_framework import generics, permissions
 from rest_framework.decorators import api_view, permission_classes
 
-from utils.responses import success_response, error_response
-from .models import Category, Book
+from utils.responses import success_response, error_response, created_response
+from .models import Category, Book, Review, Testimonial
 from .permissions import IsAdminUserRole
 from orders.models import Order
 from .serializers import (
@@ -12,8 +12,11 @@ from .serializers import (
     BookListSerializer,
     BookDetailSerializer,
     BookAdminSerializer,
+    ReviewSerializer,
+    AdminReviewSerializer,
+    TestimonialSerializer,
 )
-
+from rest_framework.views import APIView
 
 class CategoryListView(generics.ListAPIView):
     """
@@ -280,6 +283,31 @@ class BookAdminDetailView(generics.RetrieveUpdateDestroyAPIView):
 
 @api_view(['GET'])
 @permission_classes([permissions.IsAuthenticated])
+def check_book_order_status(request, pk):
+    """
+    Check if the authenticated user has ordered a specific book.
+    GET /api/books/<id>/check-order/
+    """
+    try:
+        book = Book.objects.get(pk=pk, status=Book.Status.PUBLISHED)
+    except Book.DoesNotExist:
+        return error_response(error="Book not found", status_code=404)
+    
+    # Check if user has ordered this book
+    has_ordered = Order.objects.filter(
+        user=request.user,
+        books=book,
+        status__in=[Order.Status.PAID, Order.Status.PENDING_VERIFICATION]
+    ).exists()
+    
+    return success_response(
+        data={"has_ordered": has_ordered},
+        message="Order status retrieved successfully"
+    )
+
+
+@api_view(['GET'])
+@permission_classes([permissions.IsAuthenticated])
 def download_book(request, pk):
     """
     Download a book file. User must have a paid order containing this book.
@@ -314,3 +342,136 @@ def download_book(request, pk):
         return response
     except Exception as e:
         return error_response(error=f"Error serving file: {str(e)}", status_code=500)
+
+
+class ReviewListCreateView(generics.ListCreateAPIView):
+    """
+    GET  /api/books/<book_id>/reviews/  -> list reviews for a book
+    POST /api/books/<book_id>/reviews/  -> create a review (authenticated)
+    """
+    permission_classes = (permissions.AllowAny,)
+    serializer_class = ReviewSerializer
+    
+    def get_queryset(self):
+        book_id = self.kwargs.get('book_id')
+        return Review.objects.filter(book_id=book_id, is_approved=True).select_related('user')
+    
+    def list(self, request, *args, **kwargs):
+        queryset = self.get_queryset()
+        serializer = self.get_serializer(queryset, many=True, context={"request": request})
+        return success_response(data=serializer.data, message="Reviews retrieved successfully")
+    
+    def create(self, request, *args, **kwargs):
+        if not request.user.is_authenticated:
+            return error_response(error="Authentication required", status_code=401)
+        
+        book_id = self.kwargs.get('book_id')
+        try:
+            book = Book.objects.get(id=book_id, status=Book.Status.PUBLISHED)
+        except Book.DoesNotExist:
+            return error_response(error="Book not found", status_code=404)
+        
+        # Check if user has ordered this book
+        has_ordered = Order.objects.filter(
+            user=request.user,
+            books=book,
+            status__in=[Order.Status.PAID, Order.Status.PENDING_VERIFICATION]
+        ).exists()
+        
+        if not has_ordered:
+            return error_response(
+                error="You can only review books that you have ordered. Please purchase this book first.",
+                status_code=403
+            )
+        
+        # Check if user already reviewed this book
+        existing_review = Review.objects.filter(book=book, user=request.user).first()
+        if existing_review:
+            # Update existing review
+            serializer = self.get_serializer(existing_review, data=request.data, context={"request": request})
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+            return success_response(data=serializer.data, message="Review updated successfully")
+        
+        serializer = self.get_serializer(data=request.data, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        serializer.save(book=book, user=request.user)
+        return created_response(data=serializer.data, message="Review created successfully")
+
+
+class TestimonialListView(generics.ListAPIView):
+    """
+    GET /api/testimonials/  -> list approved testimonials
+    """
+    permission_classes = (permissions.AllowAny,)
+    serializer_class = TestimonialSerializer
+    queryset = Testimonial.objects.filter(is_approved=True).select_related('user')
+    
+    def list(self, request, *args, **kwargs):
+        queryset = self.get_queryset()
+        serializer = self.get_serializer(queryset, many=True, context={"request": request})
+        return success_response(data=serializer.data, message="Testimonials retrieved successfully")
+
+
+class TestimonialCreateView(generics.CreateAPIView):
+    """
+    POST /api/testimonials/  -> create a testimonial
+    """
+    permission_classes = (permissions.AllowAny,)
+    serializer_class = TestimonialSerializer
+    
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        if request.user.is_authenticated:
+            serializer.save(user=request.user)
+        else:
+            serializer.save()
+        return created_response(data=serializer.data, message="Testimonial submitted successfully. It will be reviewed before publishing.")
+
+
+class ReviewStatsAdminView(APIView):
+    """
+    GET /api/books/admin/reviews/stats/  -> aggregate review statistics for admin dashboard
+
+    Returns:
+        {
+          "total_reviews": int,
+          "approved_reviews": int,
+          "pending_reviews": int,
+          "average_rating": float,
+          "latest_reviews": [ ... up to 10 latest reviews ... ]
+        }
+    """
+
+    permission_classes = (IsAdminUserRole,)
+
+    def get(self, request, *args, **kwargs):
+        total_reviews = Review.objects.count()
+        approved_reviews = Review.objects.filter(is_approved=True).count()
+        pending_reviews = Review.objects.filter(is_approved=False).count()
+
+        avg = (
+            Review.objects.filter(is_approved=True).aggregate(avg_rating=Avg("rating"))[
+                "avg_rating"
+            ]
+            or 0
+        )
+
+        latest_qs = (
+            Review.objects.select_related("book", "user")
+            .order_by("-created_at")[:10]
+        )
+        latest_reviews = AdminReviewSerializer(
+            latest_qs, many=True, context={"request": request}
+        ).data
+
+        data = {
+            "total_reviews": total_reviews,
+            "approved_reviews": approved_reviews,
+            "pending_reviews": pending_reviews,
+            "average_rating": float(round(avg, 2)) if avg is not None else 0.0,
+            "latest_reviews": latest_reviews,
+        }
+
+        return success_response(data=data, message="Review stats retrieved successfully")
