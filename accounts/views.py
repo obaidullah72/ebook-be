@@ -127,9 +127,10 @@ class UserListView(generics.ListAPIView):
     """
     GET /api/users/
     List all users (Admin only)
+    Supports ordering via ?ordering=field_name or ?ordering=-field_name
     """
 
-    queryset = User.objects.all().order_by('-created_at')
+    queryset = User.objects.all()
     serializer_class = UserSerializer
     permission_classes = (permissions.IsAuthenticated,)
 
@@ -139,6 +140,23 @@ class UserListView(generics.ListAPIView):
         if self.request.user.role != 'ADMIN':
             # Non-admins can only see themselves
             queryset = queryset.filter(id=self.request.user.id)
+        
+        # Get ordering parameter from query string
+        ordering = self.request.query_params.get("ordering", "-created_at")
+        # Validate ordering field to prevent SQL injection
+        allowed_orderings = [
+            "id", "-id",
+            "created_at", "-created_at",
+            "username", "-username",
+            "email", "-email",
+            "first_name", "-first_name",
+            "last_name", "-last_name",
+            "role", "-role",
+        ]
+        if ordering in allowed_orderings:
+            queryset = queryset.order_by(ordering)
+        else:
+            queryset = queryset.order_by("id")  # Default: ID ascending
         return queryset
 
     def list(self, request, *args, **kwargs):
@@ -167,5 +185,73 @@ class UserListView(generics.ListAPIView):
                 'results': serializer.data
             },
             message="Users retrieved successfully"
+        )
+
+
+class UserDetailView(generics.RetrieveUpdateDestroyAPIView):
+    """
+    GET    /api/users/<id>/   -> retrieve user
+    PUT    /api/users/<id>/   -> update user (full)
+    PATCH  /api/users/<id>/   -> update user (partial)
+    DELETE /api/users/<id>/   -> delete user
+    Admin only for all operations except users viewing themselves
+    """
+
+    queryset = User.objects.all()
+    serializer_class = UserSerializer
+    permission_classes = (permissions.IsAuthenticated,)
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        # Only allow admins to access all users
+        if self.request.user.role != 'ADMIN':
+            # Non-admins can only access themselves
+            queryset = queryset.filter(id=self.request.user.id)
+        return queryset
+
+    def retrieve(self, request, *args, **kwargs):
+        instance = self.get_object()
+        serializer = self.get_serializer(instance, context={'request': request})
+        return success_response(
+            data=serializer.data, message="User retrieved successfully"
+        )
+
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop('partial', False)
+        instance = self.get_object()
+        
+        # Check if user is admin or updating themselves
+        if request.user.role != 'ADMIN' and instance.id != request.user.id:
+            return error_response(
+                error="You do not have permission to update this user.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+        
+        serializer = self.get_serializer(instance, data=request.data, partial=partial, context={'request': request})
+        serializer.is_valid(raise_exception=True)
+        self.perform_update(serializer)
+        return success_response(
+            data=serializer.data, message="User updated successfully"
+        )
+
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        
+        # Only admins can delete users, and they cannot delete themselves
+        if request.user.role != 'ADMIN':
+            return error_response(
+                error="You do not have permission to delete users.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+        
+        if instance.id == request.user.id:
+            return error_response(
+                error="You cannot delete your own account.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+        
+        self.perform_destroy(instance)
+        return success_response(
+            data=None, message="User deleted successfully"
         )
 

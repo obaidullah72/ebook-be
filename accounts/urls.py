@@ -7,11 +7,13 @@ from .views import (
     CustomTokenRefreshView,
     MeView,
     UserListView,
+    UserDetailView,
 )
 
 
 urlpatterns = [
     path("users/", UserListView.as_view(), name="user-list"),
+    path("users/<int:pk>/", UserDetailView.as_view(), name="user-detail"),
     path("users/register/", RegisterView.as_view(), name="auth-register"),
     path("users/login/", CustomTokenObtainPairView.as_view(), name="auth-login"),
     path("users/refresh/", CustomTokenRefreshView.as_view(), name="auth-refresh"),

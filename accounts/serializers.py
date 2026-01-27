@@ -104,7 +104,11 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
             # User doesn't exist - return specific error
             raise serializers.ValidationError("No account found with the given credentials.")
 
-        # User exists, now check password
+        # Check if user is active
+        if not user.is_active:
+            raise serializers.ValidationError("Your account has been deactivated. Please contact support.")
+
+        # User exists and is active, now check password
         # Set username to actual username for parent validation
         attrs["username"] = user.username
         

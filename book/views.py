@@ -1,9 +1,12 @@
 from django.db.models import Q
+from django.http import FileResponse, Http404
 from rest_framework import generics, permissions
+from rest_framework.decorators import api_view, permission_classes
 
-from utils.responses import success_response
+from utils.responses import success_response, error_response
 from .models import Category, Book
 from .permissions import IsAdminUserRole
+from orders.models import Order
 from .serializers import (
     CategorySerializer,
     BookListSerializer,
@@ -39,14 +42,18 @@ class BookListView(generics.ListAPIView):
     serializer_class = BookListSerializer
 
     def get_queryset(self):
-        qs = Book.objects.select_related("category").filter(status=Book.Status.PUBLISHED)
+        # Only show published books from active categories
+        qs = Book.objects.select_related("category").filter(
+            status=Book.Status.PUBLISHED,
+            category__is_active=True
+        )
 
         category = self.request.query_params.get("category")
         if category:
             if str(category).isdigit():
-                qs = qs.filter(category_id=int(category))
+                qs = qs.filter(category_id=int(category), category__is_active=True)
             else:
-                qs = qs.filter(category__slug=category)
+                qs = qs.filter(category__slug=category, category__is_active=True)
 
         search = self.request.query_params.get("search")
         if search:
@@ -106,7 +113,10 @@ class BookDetailView(generics.RetrieveAPIView):
 
     permission_classes = (permissions.AllowAny,)
     serializer_class = BookDetailSerializer
-    queryset = Book.objects.select_related("category").filter(status=Book.Status.PUBLISHED)
+    queryset = Book.objects.select_related("category").filter(
+        status=Book.Status.PUBLISHED,
+        category__is_active=True
+    )
 
     def retrieve(self, request, *args, **kwargs):
         instance = self.get_object()
@@ -181,12 +191,52 @@ class BookAdminListCreateView(generics.ListCreateAPIView):
 
     permission_classes = (IsAdminUserRole,)
     serializer_class = BookAdminSerializer
-    queryset = Book.objects.select_related("category").all().order_by("-created_at")
+    queryset = Book.objects.select_related("category").all()
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        # Get ordering parameter from query string
+        ordering = self.request.query_params.get("ordering", "-created_at")
+        # Validate ordering field to prevent SQL injection
+        allowed_orderings = [
+            "id", "-id",
+            "created_at", "-created_at",
+            "title", "-title",
+            "price", "-price",
+            "author", "-author",
+            "status", "-status",
+        ]
+        if ordering in allowed_orderings:
+            queryset = queryset.order_by(ordering)
+        else:
+            queryset = queryset.order_by("id")  # Default: ID ascending
+        return queryset
 
     def list(self, request, *args, **kwargs):
         queryset = self.get_queryset()
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = self.get_serializer(page, many=True, context={"request": request})
+            paginated_response = self.get_paginated_response(serializer.data)
+            return success_response(
+                data={
+                    "count": paginated_response.data["count"],
+                    "next": paginated_response.data["next"],
+                    "previous": paginated_response.data["previous"],
+                    "results": paginated_response.data["results"],
+                },
+                message="Books retrieved successfully",
+            )
         serializer = self.get_serializer(queryset, many=True, context={"request": request})
-        return success_response(data=serializer.data, message="Books retrieved successfully")
+        return success_response(
+            data={
+                "count": queryset.count(),
+                "next": None,
+                "previous": None,
+                "results": serializer.data,
+            },
+            message="Books retrieved successfully",
+        )
 
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data, context={"request": request})
@@ -226,3 +276,41 @@ class BookAdminDetailView(generics.RetrieveUpdateDestroyAPIView):
         instance = self.get_object()
         self.perform_destroy(instance)
         return success_response(data=None, message="Book deleted successfully")
+
+
+@api_view(['GET'])
+@permission_classes([permissions.IsAuthenticated])
+def download_book(request, pk):
+    """
+    Download a book file. User must have a paid order containing this book.
+    GET /api/books/<id>/download/
+    """
+    try:
+        book = Book.objects.get(pk=pk)
+    except Book.DoesNotExist:
+        return error_response(error="Book not found", status_code=404)
+    
+    # Check if user has a paid order containing this book
+    has_paid_order = Order.objects.filter(
+        user=request.user,
+        books=book,
+        status=Order.Status.PAID
+    ).exists()
+    
+    if not has_paid_order:
+        return error_response(
+            error="You must have a paid order to download this book. Please wait for admin confirmation.",
+            status_code=403
+        )
+    
+    # Check if book has an ebook file
+    if not book.ebook_file:
+        return error_response(error="Book file not available", status_code=404)
+    
+    try:
+        file = book.ebook_file.open('rb')
+        response = FileResponse(file, content_type='application/pdf')
+        response['Content-Disposition'] = f'attachment; filename="{book.title}.pdf"'
+        return response
+    except Exception as e:
+        return error_response(error=f"Error serving file: {str(e)}", status_code=500)

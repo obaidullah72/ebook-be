@@ -91,8 +91,21 @@ class BookAdminSerializer(serializers.ModelSerializer):
     This exposes all fields so admins can fully manage Book instances,
     while public APIs continue to use the more restricted list/detail serializers.
     """
+    category_detail = CategorySerializer(source='category', read_only=True)
 
     class Meta:
         model = Book
         fields = "__all__"
+
+    def to_representation(self, instance):
+        """Override to include full category object in response"""
+        representation = super().to_representation(instance)
+        # Replace category ID with full category object
+        if instance.category:
+            representation['category'] = CategorySerializer(instance.category).data
+        else:
+            representation['category'] = None
+        # Remove the category_detail field we added
+        representation.pop('category_detail', None)
+        return representation
 
