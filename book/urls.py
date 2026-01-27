@@ -33,6 +33,7 @@ urlpatterns = [
     path("admin/categories/<int:pk>/", CategoryAdminDetailView.as_view(), name="admin-category-detail"),
     path("admin/books/", BookAdminListCreateView.as_view(), name="admin-book-list-create"),
     path("admin/books/<int:pk>/", BookAdminDetailView.as_view(), name="admin-book-detail"),
-    path("admin/reviews/stats/", ReviewStatsAdminView.as_view(), name="admin-review-stats"),
+    # Admin review stats under /api/books/admin/reviews/stats/
+    path("books/admin/reviews/stats/", ReviewStatsAdminView.as_view(), name="admin-review-stats"),
 ]
 
