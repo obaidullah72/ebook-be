@@ -383,16 +383,15 @@ class ReviewListCreateView(generics.ListCreateAPIView):
                 error="You can only review books that you have ordered. Please purchase this book first.",
                 status_code=403
             )
-        
+
         # Check if user already reviewed this book
         existing_review = Review.objects.filter(book=book, user=request.user).first()
         if existing_review:
-            # Update existing review
-            serializer = self.get_serializer(existing_review, data=request.data, context={"request": request})
-            serializer.is_valid(raise_exception=True)
-            serializer.save()
-            return success_response(data=serializer.data, message="Review updated successfully")
-        
+            return error_response(
+                error="You have already submitted a review for this book. Multiple reviews from the same user are not allowed.",
+                status_code=400,
+            )
+
         serializer = self.get_serializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         serializer.save(book=book, user=request.user)
