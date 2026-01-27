@@ -399,6 +399,29 @@ class ReviewListCreateView(generics.ListCreateAPIView):
         return created_response(data=serializer.data, message="Review created successfully")
 
 
+class RecentReviewListView(generics.ListAPIView):
+    """
+    GET /api/reviews/recent/  -> list latest approved reviews (top 5)
+
+    Used on the public home page testimonials section.
+    """
+
+    permission_classes = (permissions.AllowAny,)
+    serializer_class = ReviewSerializer
+
+    def get_queryset(self):
+        return (
+            Review.objects.filter(is_approved=True)
+            .select_related("user", "book")
+            .order_by("-created_at")[:5]
+        )
+
+    def list(self, request, *args, **kwargs):
+        queryset = self.get_queryset()
+        serializer = self.get_serializer(queryset, many=True, context={"request": request})
+        return success_response(data=serializer.data, message="Recent reviews retrieved successfully")
+
+
 class TestimonialListView(generics.ListAPIView):
     """
     GET /api/testimonials/  -> list approved testimonials
@@ -448,8 +471,8 @@ class ReviewStatsAdminView(APIView):
 
     def get(self, request, *args, **kwargs):
         total_reviews = Review.objects.count()
-        approved_reviews = Review.objects.filter(is_approved=True).count()
-        pending_reviews = Review.objects.filter(is_approved=False).count()
+        approved_reviews = Review.objects.filter(status=Review.Status.APPROVED).count()
+        pending_reviews = Review.objects.filter(status=Review.Status.PENDING).count()
 
         avg = (
             Review.objects.filter(is_approved=True).aggregate(avg_rating=Avg("rating"))[
@@ -475,3 +498,94 @@ class ReviewStatsAdminView(APIView):
         }
 
         return success_response(data=data, message="Review stats retrieved successfully")
+
+
+class ReviewAdminListView(generics.ListAPIView):
+    """
+    GET /api/books/admin/reviews/  -> list reviews for admin with filters & ordering
+    """
+
+    permission_classes = (IsAdminUserRole,)
+    serializer_class = AdminReviewSerializer
+
+    def get_queryset(self):
+        qs = Review.objects.select_related("book", "user").all()
+
+        status_param = self.request.query_params.get("status")
+        if status_param:
+            if status_param.upper() in Review.Status.values:
+                qs = qs.filter(status=status_param.upper())
+
+        rating = self.request.query_params.get("rating")
+        if rating and str(rating).isdigit():
+            qs = qs.filter(rating=int(rating))
+
+        ordering = self.request.query_params.get("ordering", "-created_at")
+        allowed_orderings = [
+            "id",
+            "-id",
+            "created_at",
+            "-created_at",
+            "rating",
+            "-rating",
+            "status",
+            "-status",
+        ]
+        if ordering in allowed_orderings:
+            qs = qs.order_by(ordering)
+        else:
+            qs = qs.order_by("-created_at")
+
+        return qs
+
+    def list(self, request, *args, **kwargs):
+        queryset = self.get_queryset()
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = self.get_serializer(page, many=True, context={"request": request})
+            paginated = self.get_paginated_response(serializer.data)
+            return success_response(
+                data={
+                    "count": paginated.data["count"],
+                    "next": paginated.data["next"],
+                    "previous": paginated.data["previous"],
+                    "results": paginated.data["results"],
+                },
+                message="Reviews retrieved successfully",
+            )
+
+        serializer = self.get_serializer(queryset, many=True, context={"request": request})
+        return success_response(
+            data={
+                "count": queryset.count(),
+                "next": None,
+                "previous": None,
+                "results": serializer.data,
+            },
+            message="Reviews retrieved successfully",
+        )
+
+
+class ReviewAdminDetailView(generics.RetrieveUpdateAPIView):
+    """
+    Admin retrieve/update a single review.
+
+    PATCH /api/books/admin/reviews/<id>/  with {"status": "..."} to approve/reject.
+    """
+
+    permission_classes = (IsAdminUserRole,)
+    serializer_class = AdminReviewSerializer
+    queryset = Review.objects.select_related("book", "user").all()
+
+    def retrieve(self, request, *args, **kwargs):
+        instance = self.get_object()
+        serializer = self.get_serializer(instance, context={"request": request})
+        return success_response(data=serializer.data, message="Review retrieved successfully")
+
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop("partial", True)
+        instance = self.get_object()
+        serializer = self.get_serializer(instance, data=request.data, partial=partial, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        self.perform_update(serializer)
+        return success_response(data=serializer.data, message="Review updated successfully")

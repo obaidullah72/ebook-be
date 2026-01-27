@@ -42,10 +42,21 @@ class BookListSerializer(serializers.ModelSerializer):
 class ReviewSerializer(serializers.ModelSerializer):
     user_name = serializers.CharField(source='user.username', read_only=True)
     user_email = serializers.CharField(source='user.email', read_only=True)
+    book_title = serializers.CharField(source='book.title', read_only=True)
     
     class Meta:
         model = Review
-        fields = ['id', 'user', 'user_name', 'user_email', 'rating', 'comment', 'created_at', 'updated_at']
+        fields = [
+            'id',
+            'user',
+            'user_name',
+            'user_email',
+            'book_title',
+            'rating',
+            'comment',
+            'created_at',
+            'updated_at',
+        ]
         read_only_fields = ['user', 'created_at', 'updated_at']
 
 
@@ -67,6 +78,7 @@ class AdminReviewSerializer(serializers.ModelSerializer):
             'user_email',
             'rating',
             'comment',
+            'status',
             'is_approved',
             'created_at',
         ]

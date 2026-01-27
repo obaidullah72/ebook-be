@@ -74,6 +74,12 @@ class Book(models.Model):
 
 class Review(models.Model):
     """Book reviews and ratings"""
+
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "Pending"
+        APPROVED = "APPROVED", "Approved"
+        REJECTED = "REJECTED", "Rejected"
+
     book = models.ForeignKey(Book, on_delete=models.CASCADE, related_name='reviews')
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='reviews')
     rating = models.IntegerField(
@@ -81,6 +87,14 @@ class Review(models.Model):
         help_text="Rating from 1 to 5 stars"
     )
     comment = models.TextField(blank=True)
+    # New status field to track review moderation state
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.APPROVED,
+        help_text="Moderation status of the review",
+    )
+    # Kept for backward compatibility with existing code and data
     is_approved = models.BooleanField(default=True)
     
     created_at = models.DateTimeField(auto_now_add=True)
@@ -89,6 +103,14 @@ class Review(models.Model):
     class Meta:
         ordering = ['-created_at']
         unique_together = ['book', 'user']  # One review per user per book
+    
+    def save(self, *args, **kwargs):
+        # Keep is_approved in sync with status for consistent filtering
+        if self.status == Review.Status.APPROVED:
+            self.is_approved = True
+        else:
+            self.is_approved = False
+        super().save(*args, **kwargs)
     
     def __str__(self):
         return f"{self.user.username} - {self.book.title} - {self.rating} stars"

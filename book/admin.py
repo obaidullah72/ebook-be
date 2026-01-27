@@ -21,10 +21,10 @@ class BookAdmin(admin.ModelAdmin):
 
 @admin.register(Review)
 class ReviewAdmin(admin.ModelAdmin):
-    list_display = ("id", "book", "user", "rating", "is_approved", "created_at")
-    list_filter = ("is_approved", "rating", "created_at")
+    list_display = ("id", "book", "user", "rating", "status", "is_approved", "created_at")
+    list_filter = ("status", "is_approved", "rating", "created_at")
     search_fields = ("book__title", "user__username", "comment")
-    list_editable = ("is_approved",)
+    list_editable = ("status", "is_approved",)
     readonly_fields = ("created_at", "updated_at")
 
 
